@@ -22,7 +22,7 @@ conn.once("open", async () => {
   gridfsBucket = new GridFSBucket(conn.db, { bucketName: "uploads" });
   console.log("✅ MongoDB connected and GridFS initialized");
 
-  // ✅ Create TTL index to auto-delete after 1 hour (3600 seconds)
+  // ✅ Create TTL index on the default `uploadDate` (root field)
   await conn.db
     .collection("uploads.files")
     .createIndex({ uploadDate: 1 }, { expireAfterSeconds: 3600 });
@@ -32,22 +32,25 @@ conn.once("open", async () => {
 const storage = multer.memoryStorage();
 const upload = multer({ storage });
 
+// ✅ Helper to get correct base URL (Render or local)
+const getBaseUrl = (req) =>
+  process.env.RENDER_EXTERNAL_URL || `http://${req.get("host")}`;
+
 // ✅ Upload route
 app.post("/upload", upload.single("file"), (req, res) => {
   if (!req.file) return res.status(400).send("No file uploaded.");
 
   const filename = `${Date.now()}-${req.file.originalname}`;
-  const uploadStream = gridfsBucket.openUploadStream(filename, {
-    metadata: { uploadDate: new Date() }, // ✅ store timestamp
-  });
+  const uploadStream = gridfsBucket.openUploadStream(filename);
 
   uploadStream.end(req.file.buffer);
 
   uploadStream.on("finish", () => {
+    const baseUrl = getBaseUrl(req);
     res.json({
       fileId: uploadStream.id,
       fileName: filename,
-      fileUrl: `http://localhost:5000/files/${filename}`, // 🔗 return URL
+      fileUrl: `${baseUrl}/files/${filename}`, // ✅ dynamic URL
     });
   });
 
@@ -62,12 +65,13 @@ app.get("/files", async (req, res) => {
     const files = await conn.db.collection("uploads.files").find().toArray();
     if (!files || files.length === 0) return res.json([]);
 
+    const baseUrl = getBaseUrl(req);
     const fileList = files.map((file) => ({
       fileId: file._id,
       fileName: file.filename,
       length: file.length,
       uploadDate: file.uploadDate,
-      fileUrl: `http://localhost:5000/files/${file.filename}`,
+      fileUrl: `${baseUrl}/files/${file.filename}`,
     }));
 
     res.json(fileList);
@@ -104,7 +108,7 @@ app.delete("/files/:id", async (req, res) => {
 });
 
 // ✅ Start server
-const PORT = 5000;
+const PORT = process.env.PORT || 5000;
 app.listen(PORT, () => {
-  console.log(`🚀 Server running on http://localhost:${PORT}`);
+  console.log(`🚀 Server running on port ${PORT}`);
 });
